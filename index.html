@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>振り子波 物理シミュレーション</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #080c14; }
+  #canvas { display: block; border-radius: 8px; border: 1px solid #1e3a5f; }
+  .slider-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .slider-row label { width: 100px; font-size: 12px; color: #9ca3af; }
+  .slider-row input[type=range] { flex: 1; }
+  .slider-row .val { width: 36px; text-align: right; font-size: 12px; color: #e2e8f0; font-family: monospace; }
+  .info-chip { background: #0f1e33; border: 1px solid #1e3a5f; border-radius: 6px; padding: 6px 10px; font-size: 12px; }
+</style>
+</head>
+<body class="min-h-screen text-white">
+<div class="max-w-5xl mx-auto p-4">
+  <h1 class="text-2xl font-bold text-center mb-1 text-indigo-300">振り子波 物理シミュレーション</h1>
+  <p class="text-center text-gray-400 text-sm mb-4">異なる長さの振り子が織りなす干渉パターン — 周期的な復元同期が見どころ</p>
+
+  <div class="flex flex-col lg:flex-row gap-4">
+    <!-- Canvas -->
+    <div class="flex-1 flex flex-col items-center">
+      <canvas id="canvas" width="600" height="460" aria-label="振り子波シミュレーション 描画エリア"></canvas>
+
+      <!-- Status chips -->
+      <div class="flex flex-wrap gap-3 mt-3 justify-center">
+        <div class="info-chip">
+          経過時間: <span id="elapsed" class="text-indigo-300 font-mono">0.0s</span>
+        </div>
+        <div class="info-chip">
+          次の同期まで: <span id="nextSync" class="text-yellow-300 font-mono">-</span>
+        </div>
+        <div class="info-chip">
+          同期周期: <span id="syncPeriod" class="text-green-300 font-mono">-</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="w-full lg:w-72 space-y-4">
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-3">コントロール</div>
+
+        <div class="slider-row">
+          <label>振り子の本数 N</label>
+          <input type="range" id="slN" min="5" max="20" step="1" value="15"
+            oninput="updateN()" style="accent-color:#818cf8" aria-label="振り子の本数">
+          <span class="val" id="valN">15</span>
+        </div>
+        <div class="slider-row">
+          <label>初期振れ角（°）</label>
+          <input type="range" id="slAngle" min="10" max="45" step="1" value="25"
+            oninput="updateAngle()" style="accent-color:#818cf8" aria-label="初期振れ角">
+          <span class="val" id="valAngle">25°</span>
+        </div>
+        <div class="slider-row">
+          <label>速度倍率</label>
+          <input type="range" id="slSpeed" min="0.1" max="5" step="0.1" value="1.0"
+            oninput="updateSpeed()" style="accent-color:#818cf8" aria-label="速度倍率">
+          <span class="val" id="valSpeed">1.0x</span>
+        </div>
+
+        <div class="flex gap-2 mt-3">
+          <button onclick="restart()" class="flex-1 py-2 bg-indigo-700 hover:bg-indigo-600 rounded text-sm font-medium" aria-label="リスタート">↺ リスタート</button>
+          <button id="btnPause" onclick="togglePause()" class="flex-1 py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm font-medium" aria-label="一時停止">⏸ 一時停止</button>
+        </div>
+      </div>
+
+      <!-- Info -->
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-2">振り子波の原理</div>
+        <div class="text-xs text-indigo-200 leading-relaxed space-y-2">
+          <p>N本の振り子を異なる長さで並べると、各振り子は異なる周期で振れます。</p>
+          <p>時間が経つと位相がバラバラになり（分散）、後に再び揃う（同期復元）という美しいパターンを描きます。</p>
+          <p>長さの公式: L_k = L₀ / (1 + k/N)²</p>
+          <p class="text-gray-400">周期 T_k = 2π√(L_k/g)</p>
+        </div>
+      </div>
+
+      <!-- Color legend -->
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-2">おもりの色（虹順）</div>
+        <div class="flex h-4 rounded-full overflow-hidden">
+          <div style="flex:1;background:#f87171"></div>
+          <div style="flex:1;background:#fbbf24"></div>
+          <div style="flex:1;background:#34d399"></div>
+          <div style="flex:1;background:#60a5fa"></div>
+          <div style="flex:1;background:#a78bfa"></div>
+        </div>
+        <div class="flex justify-between text-xs text-gray-500 mt-1">
+          <span>短い（速い）</span><span>長い（遅い）</span>
+        </div>
+      </div>
+
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-2">各振り子の周期</div>
+        <div id="periodList" class="text-xs text-gray-300 space-y-0.5 max-h-40 overflow-y-auto"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const g = 9.81;
+
+let N = 15;
+let theta0 = 25 * Math.PI / 180;
+let speedMult = 1.0;
+let paused = false;
+let simTime = 0;
+let lastRAF = null;
+let lastTS = 0;
+
+let pendulums = [];
+let syncPeriodVal = 0;
+
+function hsl(idx, total) {
+  const h = (idx / total) * 300;
+  return `hsl(${h},90%,65%)`;
+}
+
+function initPendulums() {
+  const L0 = 3.5;
+  pendulums = [];
+  for (let k = 0; k < N; k++) {
+    const L = L0 / Math.pow(1 + k / N, 2);
+    const T = 2 * Math.PI * Math.sqrt(L / g);
+    pendulums.push({ L, T, omega: 2 * Math.PI / T, theta: theta0, color: hsl(k, N) });
+  }
+  // Sync period = LCM of all periods (approx: time for all to re-align)
+  // Approximate: beat period between fastest and slowest
+  const T0 = pendulums[0].T;
+  const TN = pendulums[N-1].T;
+  syncPeriodVal = T0 * TN / Math.abs(T0 - TN); // approx
+  document.getElementById('syncPeriod').textContent = syncPeriodVal.toFixed(1) + 's';
+  updatePeriodList();
+}
+
+function updatePeriodList() {
+  const el = document.getElementById('periodList');
+  el.innerHTML = pendulums.map((p, i) =>
+    `<div class="flex justify-between"><span style="color:${p.color}">振り子 ${i+1}</span><span class="font-mono">${p.T.toFixed(3)}s</span></div>`
+  ).join('');
+}
+
+function getAngle(p, t) {
+  return theta0 * Math.cos(p.omega * t);
+}
+
+function draw() {
+  const W = canvas.width, H = canvas.height;
+  ctx.fillStyle = '#080c14';
+  ctx.fillRect(0, 0, W, H);
+
+  // Ceiling bar
+  ctx.fillStyle = '#1e3a5f';
+  ctx.fillRect(0, 0, W, 12);
+
+  const spacing = W / (N + 1);
+  const maxL = Math.max(...pendulums.map(p => p.L));
+  const scale = (H - 80) / maxL;
+  const bobR = 8;
+
+  for (let k = N - 1; k >= 0; k--) {
+    const p = pendulums[k];
+    const t = simTime;
+    const theta = getAngle(p, t);
+    const x0 = spacing * (k + 1);
+    const y0 = 12;
+    const lPx = p.L * scale;
+    const xB = x0 + lPx * Math.sin(theta);
+    const yB = y0 + lPx * Math.cos(theta);
+
+    // String
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(xB, yB);
+    ctx.strokeStyle = p.color + '66';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Bob
+    ctx.beginPath();
+    ctx.arc(xB, yB, bobR, 0, 2 * Math.PI);
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 10;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Pivot dot
+    ctx.beginPath();
+    ctx.arc(x0, y0, 2, 0, 2 * Math.PI);
+    ctx.fillStyle = '#4b5563';
+    ctx.fill();
+  }
+
+  // Time info
+  const elapsed = simTime;
+  document.getElementById('elapsed').textContent = elapsed.toFixed(1) + 's';
+
+  // Next sync (modulo syncPeriodVal)
+  const mod = elapsed % syncPeriodVal;
+  const remaining = syncPeriodVal - mod;
+  document.getElementById('nextSync').textContent = remaining.toFixed(1) + 's';
+}
+
+function loop(ts) {
+  if (!paused) {
+    const dt = lastTS ? Math.min((ts - lastTS) / 1000, 0.05) : 0.016;
+    simTime += dt * speedMult;
+    draw();
+  }
+  lastTS = ts;
+  lastRAF = requestAnimationFrame(loop);
+}
+
+function restart() {
+  simTime = 0;
+  lastTS = 0;
+  initPendulums();
+  saveSettings();
+}
+
+function togglePause() {
+  paused = !paused;
+  const btn = document.getElementById('btnPause');
+  if (paused) {
+    btn.textContent = '▶ 再開';
+    btn.classList.replace('bg-gray-700', 'bg-indigo-700');
+  } else {
+    btn.textContent = '⏸ 一時停止';
+    btn.classList.replace('bg-indigo-700', 'bg-gray-700');
+    lastTS = 0;
+  }
+}
+
+function updateN() {
+  N = parseInt(document.getElementById('slN').value);
+  document.getElementById('valN').textContent = N;
+  restart();
+}
+
+function updateAngle() {
+  const deg = parseInt(document.getElementById('slAngle').value);
+  theta0 = deg * Math.PI / 180;
+  document.getElementById('valAngle').textContent = deg + '°';
+  restart();
+}
+
+function updateSpeed() {
+  speedMult = parseFloat(document.getElementById('slSpeed').value);
+  document.getElementById('valSpeed').textContent = speedMult.toFixed(1) + 'x';
+  saveSettings();
+}
+
+function saveSettings() {
+  localStorage.setItem('pendulum_settings', JSON.stringify({ N, theta0deg: Math.round(theta0*180/Math.PI), speedMult }));
+}
+
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem('pendulum_settings') || '{}');
+    if (s.N) { N = s.N; document.getElementById('slN').value = N; document.getElementById('valN').textContent = N; }
+    if (s.theta0deg) { theta0 = s.theta0deg * Math.PI / 180; document.getElementById('slAngle').value = s.theta0deg; document.getElementById('valAngle').textContent = s.theta0deg + '°'; }
+    if (s.speedMult) { speedMult = s.speedMult; document.getElementById('slSpeed').value = speedMult; document.getElementById('valSpeed').textContent = speedMult.toFixed(1) + 'x'; }
+  } catch(e) {}
+}
+
+loadSettings();
+initPendulums();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
